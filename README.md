@@ -53,6 +53,7 @@ Pick custom text colors per dial. Rename each display to whatever makes sense to
 - **Active-display indicator** — red border briefly flashes on the newly selected screen
 - **Rename displays** — custom names that persist across reboots and re-plugs
 - **Identify button** — flashes a monitor in red so you can match name to hardware
+- **Two LCD styles** — the four-line Brightnesser layout with a status line, or Elgato Default to match other plugins on the same Stream Deck+
 - **Custom text colors** — monitor name, value and hint line, per dial
 - **Auto-refresh** every 10 s — keeps in sync with external brightness changes (every 2 s while a monitor is missing)
 - **Recovers on its own** after sleep/wake and when the Stream Deck reconnects, e.g. after a dock swap

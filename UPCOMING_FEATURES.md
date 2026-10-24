@@ -7,33 +7,28 @@ Planned work, not yet implemented. Each item lists what it's waiting on
 
 ## LCD style switch — match Elgato's dial look
 
-**Status:** Lab build exists, not yet tested on hardware.
+**Status:** Implemented on branch `feature/lcd-style`, ships with v1.3.0
+after v1.2.1 is final.
 **Source:** [Issue #3 — "Match styling of other plugins"](https://github.com/Corrugator/streamdeck-mac-brightnesser/issues/3) (danvpeterson)
 
-A per-dial **LCD Style** setting: the current four-line layout stays the
-default, Elgato's built-in `$B1` layout (title, icon, value, bar) becomes
-an option. The built-in layouts have no hint line, so `Reconnecting…` and
-"No monitors found" take over the title while they apply, and the Cycle
-position and press hint aren't shown.
+A per-dial **LCD Style** setting with two options: **Brightnesser**, the
+four-line layout with a status line (default), and **Elgato Default**,
+Elgato's built-in `$B1` layout (title, icon, value, bar). `$B1` has no
+hint line, so `Reconnecting…` and "No monitors found" take over the title
+while they apply, and the Cycle position and press hint aren't shown.
 
-The lab build lives on the local branch `lab/lcd-style-switch`
-(`27adb4c`, 2026-07-26). It installs as a separate plugin
-(`com.corrugator.brightness.lab`) next to the real one; its test plan is
-`TESTING-LCD-STYLE.md` on that branch.
+Elgato's other built-in layouts were tried and left out: `$B2`'s red-to-
+green gradient reads like a judgment, which doesn't fit brightness, and
+`$A1` (no bar) adds nothing.
 
-**Next:** run the hardware test. The open question is whether the
-built-in layouts render with the item keys the build assumes (`title`,
-`icon`, `value`, `indicator`) — wrong keys fail silently as a blank LCD.
+**Tested on hardware (2026-10-24):** all slots render, the icon shows,
+value and bar follow the dial, switching and two styles side by side
+work, the choice survives a restart, long names truncate earlier than in
+Brightnesser (about 16 vs 25 characters) but stay readable. Not tested:
+the `Reconnecting…` title, which needs an external monitor that drops out.
 
-**Before it can ship:**
-- Port the changes in `brightness-dial.ts` and the PI onto the current
-  code. The branch itself isn't mergeable: it renames the plugin folder,
-  UUIDs and build paths, and predates the v1.2.1 fixes.
-- If `setFeedbackLayout` fails, the lab build marks the layout as applied
-  anyway and never retries, leaving the dial blank. Needs a retry or a
-  fallback to the default layout.
-- Its commit message carries a `Co-Authored-By` line; reword before the
-  branch is ever pushed.
+The original experiment is on the local branch `lab/lcd-style-switch`
+and no longer needed.
 
 ---
 
