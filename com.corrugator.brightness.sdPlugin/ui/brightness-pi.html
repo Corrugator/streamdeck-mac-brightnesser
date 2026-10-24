@@ -187,6 +187,19 @@
       </label>
     </div>
 
+    <div class="section-title">LCD Style</div>
+    <div class="help" style="margin-bottom:4px">
+      <b>Brightnesser</b> is the four-line layout with a status line.
+      <b>Elgato Default</b> uses the layout most other plugins use (icon
+      left, value right, bar below). It has no status line, so the Cycle
+      and press hints aren't shown; <code>Reconnecting…</code> replaces
+      the monitor name while a display is missing.
+    </div>
+    <select class="display-picker" id="layoutStyle">
+      <option value="brightnesser">Brightnesser (4 lines, with status)</option>
+      <option value="$B1">Elgato Default (like other plugins)</option>
+    </select>
+
     <div class="section-title">Colors</div>
 
     <div class="sdpi-item">
@@ -203,10 +216,13 @@
       </div>
     </div>
 
-    <div class="sdpi-item">
+    <div class="sdpi-item" id="hintColorRow">
       <div class="sdpi-item-label">Hint Text</div>
       <div class="sdpi-item-value">
         <input type="color" id="hintColor" value="#FFFFFF" />
+        <span class="help" id="hintColorNote" style="display:none">
+          No hint line in Elgato Default.
+        </span>
       </div>
     </div>
 
@@ -253,6 +269,7 @@
       settings = actionInfo.payload?.settings || {};
 
       applyColorsToUI();
+      applyLayoutStyleToUI();
 
       websocket = new WebSocket('ws://127.0.0.1:' + port);
       websocket.onopen = function () {
@@ -268,6 +285,7 @@
         if (data.event === 'didReceiveSettings') {
           settings = data.payload?.settings || {};
           applyColorsToUI();
+          applyLayoutStyleToUI();
           renderDisplayPicker();
           updatePressSettingsVisibility();
         } else if (data.event === 'didReceiveGlobalSettings') {
@@ -310,6 +328,12 @@
 
       document.getElementById('pressOpensSettings').addEventListener('change', function () {
         settings.pressOpensSettings = this.checked;
+        saveActionSettings();
+      });
+
+      document.getElementById('layoutStyle').addEventListener('change', function () {
+        settings.layoutStyle = this.value;
+        applyLayoutStyleToUI();
         saveActionSettings();
       });
 
@@ -382,6 +406,19 @@
           document.getElementById(id).value = settings[id];
         }
       }
+    }
+
+    function applyLayoutStyleToUI() {
+      // Anything but an explicit '$B1' is our own layout (the plugin
+      // reads the setting the same way).
+      const style = settings.layoutStyle === '$B1' ? '$B1' : 'brightnesser';
+      document.getElementById('layoutStyle').value = style;
+
+      // The hint colour only has something to paint in our own layout.
+      const isBuiltIn = style !== 'brightnesser';
+      document.getElementById('hintColor').disabled = isBuiltIn;
+      document.getElementById('hintColorRow').style.opacity = isBuiltIn ? '0.4' : '';
+      document.getElementById('hintColorNote').style.display = isBuiltIn ? '' : 'none';
     }
 
     function applyGlobalToUI() {

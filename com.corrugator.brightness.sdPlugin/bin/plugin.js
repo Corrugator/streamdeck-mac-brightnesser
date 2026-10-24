@@ -8577,6 +8577,30 @@ async function refreshBrightness(display) {
     return display.brightness;
 }
 
+const CUSTOM_LAYOUT = 'layouts/brightness.json';
+function layoutStyleFromSettings(settings) {
+    return settings.layoutStyle === '$B1' ? '$B1' : 'brightnesser';
+}
+function layoutPathFor(style) {
+    return style === 'brightnesser' ? CUSTOM_LAYOUT : style;
+}
+/**
+ * Icon for $B1's `icon` slot. The built-in layout always reserves space
+ * for one, so leaving it empty just leaves a hole. Sent as a
+ * self-contained data URI rather than a plugin-relative path — the latter
+ * depends on the process CWD, which we don't control.
+ */
+const LCD_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" width="144" height="144">' +
+    '<rect x="22" y="30" width="100" height="66" rx="6" ry="6" fill="none" stroke="white" stroke-width="5"/>' +
+    '<path d="M 14 107 L 130 107 L 138 117 L 6 117 Z" fill="none" stroke="white" stroke-width="5" stroke-linejoin="round"/>' +
+    '<circle cx="72" cy="63" r="12" fill="white"/>' +
+    '<g stroke="white" stroke-width="4.5" stroke-linecap="round">' +
+    '<line x1="72" y1="41" x2="72" y2="48"/><line x1="84" y1="51" x2="88" y2="46"/>' +
+    '<line x1="87" y1="63" x2="94" y2="63"/><line x1="84" y1="75" x2="88" y2="80"/>' +
+    '<line x1="72" y1="78" x2="72" y2="85"/><line x1="60" y1="75" x2="56" y2="80"/>' +
+    '<line x1="57" y1="63" x2="50" y2="63"/><line x1="60" y1="51" x2="56" y2="46"/>' +
+    '</g></svg>';
+const LCD_ICON_DATA_URI = 'data:image/svg+xml;base64,' + Buffer.from(LCD_ICON_SVG).toString('base64');
 const DEFAULT_COLOR = '#FFFFFF';
 // Fresh, never-configured dials default to cycling through every display
 // rather than sitting on "nothing selected" — the user picks a specific
@@ -8612,6 +8636,14 @@ const displayKeyByAction = new Map();
 const modeByAction = new Map();
 // Per-action: in locked mode, should press open System Settings?
 const pressOpensSettingsByAction = new Map();
+// Per-action LCD layout choice (issue #3).
+const layoutStyleByAction = new Map();
+// Which layout we last pushed to each action, so setFeedbackLayout is
+// only sent when it actually changes rather than on every repaint.
+const appliedLayoutByAction = new Map();
+function layoutStyleFor(actionId) {
+    return layoutStyleByAction.get(actionId) ?? 'brightnesser';
+}
 function modeFor(actionId) {
     return modeByAction.get(actionId) ?? DEFAULT_MODE;
 }
@@ -8727,22 +8759,17 @@ function anyBoundDisplayMissing() {
     }
     return false;
 }
-function updateFeedbackForAction(a) {
-    // Nothing to say until the first enumeration lands — painting from the
-    // empty cache would flash "No Displays" / "Reconnecting…" on every start.
-    if (lastDisplaysRefresh === 0)
-        return;
-    const { nameColor, valueColor, hintColor } = colorsFor(a.id);
+function dialStateFor(a) {
     const key = ensureCurrentKey(a.id);
     if (!key) {
         // Never configured AND nothing connected to default to.
-        a.setFeedback({
-            monitorName: { value: 'No Displays', color: nameColor },
-            brightnessValue: { value: '--', color: valueColor },
+        return {
+            name: 'No Displays',
+            value: '--',
             indicator: 0,
-            switchHint: { value: 'No monitors found', color: hintColor },
-        });
-        return;
+            hint: 'No monitors found',
+            degraded: true,
+        };
     }
     const display = findDisplay(key);
     if (!display) {
@@ -8751,14 +8778,13 @@ function updateFeedbackForAction(a) {
         // happening — the fast reconnect poll restores this automatically
         // as soon as macOS reports the monitor again.
         const customNames = getDisplayNames();
-        const label = customNames[key] ?? 'Display';
-        a.setFeedback({
-            monitorName: { value: label, color: nameColor },
-            brightnessValue: { value: '--', color: valueColor },
+        return {
+            name: customNames[key] ?? 'Display',
+            value: '--',
             indicator: 0,
-            switchHint: { value: 'Reconnecting…', color: hintColor },
-        });
-        return;
+            hint: 'Reconnecting…',
+            degraded: true,
+        };
     }
     const mode = modeFor(a.id);
     const idx = indexOfDisplay(key);
@@ -8776,12 +8802,67 @@ function updateFeedbackForAction(a) {
         // that only worked for Apple displays).
         hint = '';
     }
-    a.setFeedback({
-        monitorName: { value: display.name, color: nameColor },
-        brightnessValue: { value: `${display.brightness}%`, color: valueColor },
+    return {
+        name: display.name,
+        value: `${display.brightness}%`,
         indicator: display.brightness,
-        switchHint: { value: hint, color: hintColor },
+        hint,
+        degraded: false,
+    };
+}
+function emitFeedback(a) {
+    const { nameColor, valueColor, hintColor } = colorsFor(a.id);
+    const s = dialStateFor(a);
+    if (layoutStyleFor(a.id) === 'brightnesser') {
+        a.setFeedback({
+            monitorName: { value: s.name, color: nameColor },
+            brightnessValue: { value: s.value, color: valueColor },
+            indicator: s.indicator,
+            switchHint: { value: s.hint, color: hintColor },
+        });
+        return;
+    }
+    // $B1 has four fixed slots and no second text line. The hint is
+    // dropped — except when it carries a degraded state ("Reconnecting…",
+    // "No monitors found"), which takes over the title. Losing the monitor
+    // name for those seconds beats the dial implying it still controls a
+    // screen that is gone.
+    a.setFeedback({
+        title: { value: s.degraded ? s.hint : s.name, color: nameColor },
+        icon: LCD_ICON_DATA_URI,
+        value: { value: s.value, color: valueColor },
+        indicator: s.indicator,
     });
+}
+/**
+ * Repaint one dial, switching its LCD layout first if the style changed.
+ * setFeedbackLayout is async and the new layout's items only exist once
+ * it lands, so on a switch the paint waits for it; every later repaint
+ * goes out directly.
+ */
+function updateFeedbackForAction(a) {
+    // Nothing to say until the first enumeration lands — painting from the
+    // empty cache would flash "No Displays" / "Reconnecting…" on every start.
+    if (lastDisplaysRefresh === 0)
+        return;
+    const wanted = layoutPathFor(layoutStyleFor(a.id));
+    if (appliedLayoutByAction.get(a.id) !== wanted) {
+        appliedLayoutByAction.set(a.id, wanted);
+        void a
+            .setFeedbackLayout(wanted)
+            .then(() => emitFeedback(a))
+            .catch((e) => {
+            // Forget the switch so the next repaint (at the latest the next
+            // poll tick) retries, instead of painting into a layout that
+            // never arrived and leaving the LCD blank.
+            if (appliedLayoutByAction.get(a.id) === wanted) {
+                appliedLayoutByAction.delete(a.id);
+            }
+            streamDeck.logger.error(`setFeedbackLayout(${wanted}) failed`, e);
+        });
+        return;
+    }
+    emitFeedback(a);
 }
 function updateAllFeedback(instance) {
     for (const a of instance.actions) {
@@ -8907,6 +8988,7 @@ let BrightnessDial = (() => {
             colorsByAction.set(ev.action.id, colorsFromSettings(ev.payload.settings));
             modeByAction.set(ev.action.id, modeFromSettings(ev.payload.settings));
             pressOpensSettingsByAction.set(ev.action.id, !!ev.payload.settings.pressOpensSettings);
+            layoutStyleByAction.set(ev.action.id, layoutStyleFromSettings(ev.payload.settings));
             if (ev.payload.settings.displayKey) {
                 displayKeyByAction.set(ev.action.id, ev.payload.settings.displayKey);
             }
@@ -8927,6 +9009,10 @@ let BrightnessDial = (() => {
             displayKeyByAction.delete(ev.action.id);
             modeByAction.delete(ev.action.id);
             pressOpensSettingsByAction.delete(ev.action.id);
+            layoutStyleByAction.delete(ev.action.id);
+            // Stream Deck may reset the LCD to the manifest layout while the dial
+            // is gone; forgetting the applied one makes the next appear re-send it.
+            appliedLayoutByAction.delete(ev.action.id);
             visibleInstances = Math.max(0, visibleInstances - 1);
             if (visibleInstances === 0 && refreshTimer) {
                 clearTimeout(refreshTimer);
@@ -8937,6 +9023,7 @@ let BrightnessDial = (() => {
             colorsByAction.set(ev.action.id, colorsFromSettings(ev.payload.settings));
             modeByAction.set(ev.action.id, modeFromSettings(ev.payload.settings));
             pressOpensSettingsByAction.set(ev.action.id, !!ev.payload.settings.pressOpensSettings);
+            layoutStyleByAction.set(ev.action.id, layoutStyleFromSettings(ev.payload.settings));
             if (ev.payload.settings.displayKey) {
                 displayKeyByAction.set(ev.action.id, ev.payload.settings.displayKey);
             }
